@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name            WME UR Reply Manager
 // @name:vi         Trình quản lý phản hồi WME UR
-// @version         1.4.3
+// @version         1.5.0
 // @description     Manage and quickly insert UR reply templates in WME
 // @description:vi  Quản lý và chèn nhanh các mẫu trả lời UR trong WME
 // @author          vdt2210
@@ -56,6 +56,8 @@
       labelLanguage: 'Language',
       labelName: 'Name',
       listHeading: 'List',
+      moveUp: 'Move up',
+      moveDown: 'Move down',
       modalTitle: 'Select reply template',
       noTemplates: 'No templates yet!',
       placeholderContent: 'Enter content...',
@@ -102,6 +104,8 @@
       labelLanguage: 'Ngôn ngữ',
       labelName: 'Tên mẫu',
       listHeading: 'Danh sách',
+      moveUp: 'Di chuyển lên',
+      moveDown: 'Di chuyển xuống',
       modalTitle: 'Chọn mẫu trả lời',
       noTemplates: 'Chưa có mẫu nào!',
       placeholderContent: 'Nhập nội dung...',
@@ -132,12 +136,12 @@
   // --- Constants ---
   const TagKey = Object.freeze({
     CITY: 'city',
+    COORDS: 'coords',
+    DESCRIPTION: 'description',
     LAT: 'lat',
     LON: 'lon',
-    COORDS: 'coords',
     REPORTER: 'reporter',
     STREET: 'street',
-    DESCRIPTION: 'description',
   });
 
   const TAG_KEYS = Object.values(TagKey);
@@ -145,12 +149,12 @@
 
   const TAG_LABEL_KEYS = {
     [TagKey.CITY]: 'tagCity',
+    [TagKey.COORDS]: 'tagCoords',
+    [TagKey.DESCRIPTION]: 'tagDescription',
     [TagKey.LAT]: 'tagLat',
     [TagKey.LON]: 'tagLon',
-    [TagKey.COORDS]: 'tagCoords',
     [TagKey.REPORTER]: 'tagReporter',
     [TagKey.STREET]: 'tagStreet',
-    [TagKey.DESCRIPTION]: 'tagDescription',
   };
 
   const NO_DEFAULT_VALUE_TAG_KEYS = [TagKey.COORDS, TagKey.LAT, TagKey.LON, TagKey.DESCRIPTION];
@@ -195,7 +199,6 @@
    * @property {string} name
    * @property {string} content
    * @property {string} language
-   * @property {boolean} [isFavorite]
    * @property {number} createdDate
    * @property {number} updatedDate
    */
@@ -208,7 +211,7 @@
    */
 
   // --- Storage ---
-  const STORAGE_SCHEMA_VERSION = 2;
+  const STORAGE_SCHEMA_VERSION = 3;
   const OLD_STORAGE_KEY = 'wme_ur_reply_templates';
   const STORAGE_KEY = 'wme_ur_reply_manager';
 
@@ -258,7 +261,6 @@
       name,
       content,
       language: normalizeLanguage(template.language, fallbackLanguage),
-      isFavorite: template.isFavorite === true,
       createdDate,
       updatedDate,
     };
@@ -266,6 +268,7 @@
 
   /**
    * Converts supported legacy/current data shapes into the latest storage schema.
+   * V3 stores custom order directly in the templates array and removes favorites.
    * Bare arrays come from the original `wme_ur_reply_templates` storage/export format.
    * Objects without a schema version are the pre-v2 `wme_ur_reply_manager` format.
    *
@@ -300,11 +303,20 @@
       };
     }
 
-    const templates = Array.isArray(data.templates)
-      ? data.templates
-          .map((template) => normalizeTemplate(template, normalizedLanguage))
-          .filter(Boolean)
-      : [];
+    const sourceTemplates = Array.isArray(data.templates) ? [...data.templates] : [];
+    // Migrate the old visible order once, before normalization removes favorites.
+    if (!Number.isInteger(data.schemaVersion) || data.schemaVersion < 3) {
+      sourceTemplates.sort((a, b) => {
+        const favoriteDiff = Number(b?.isFavorite === true) - Number(a?.isFavorite === true);
+        if (favoriteDiff) return favoriteDiff;
+        const createdDate = (item) =>
+          Number.isFinite(item?.createdDate) ? item.createdDate : Number(item?.id) || 0;
+        return createdDate(b) - createdDate(a);
+      });
+    }
+    const templates = sourceTemplates
+      .map((template) => normalizeTemplate(template, normalizedLanguage))
+      .filter(Boolean);
 
     return {
       schemaVersion: STORAGE_SCHEMA_VERSION,
@@ -467,12 +479,7 @@
 
     if (!templates?.length) return [];
 
-    return [...templates].sort((a, b) => {
-      if (a.isFavorite === b.isFavorite) {
-        return b.createdDate - a.createdDate;
-      }
-      return a.isFavorite ? -1 : 1;
-    });
+    return [...templates];
   };
 
   const saveTemplates = (arr) => {
@@ -1333,7 +1340,8 @@
   function renderSidebarList(tabPane) {
     const list = tabPane.querySelector('#tmpl-list');
     list.replaceChildren();
-    getTemplates().forEach((tmpl) => {
+    const templates = getTemplates();
+    templates.forEach((tmpl, index) => {
       const li = document.createElement('li');
 
       const card = document.createElement('wz-card');
@@ -1342,11 +1350,13 @@
       card.setAttribute('elevation', '0');
       card.setAttribute('elevation-on-hover', '0');
       card.style.cursor = 'default';
+      card.style.width = 'auto';
+      card.style.setProperty('--wz-card-padding', '8px');
+      card.style.setProperty('--wz-card-width', 'auto');
 
       const layout = document.createElement('div');
       layout.className = 'list-item-card-layout';
-      layout.style.setProperty('grid-template-columns', 'inherit', 'important');
-      layout.style.setProperty('grid-auto-columns', 'inherit', 'important');
+      layout.style.gap = '8px';
 
       const info = document.createElement('div');
       info.className = 'list-item-card-info';
@@ -1367,12 +1377,26 @@
 
       const actions = document.createElement('div');
       actions.className = 'list-item-card-actions';
+      actions.style.marginBottom = 0;
+      actions.style.marginRight = 0;
+      actions.style.alignItems = 'center';
+      actions.style.justifyContent = 'center';
 
-      const favBtn = createIconButton({
-        className: 'fav-btn',
-        id: tmpl.id,
-        iconClass: tmpl.isFavorite ? 'w-icon-star-fill' : 'w-icon-star',
-        iconColor: tmpl.isFavorite ? 'var(--cautious)' : '',
+      const reorderActions = document.createElement('div');
+      reorderActions.className = 'list-item-card-reorder';
+      reorderActions.style.cssText = 'display: flex; flex-direction: column;';
+      const moveButtons = ['up', 'down'].map((direction) => {
+        const label = t(direction === 'up' ? 'moveUp' : 'moveDown');
+        const button = createIconButton({
+          className: `move-${direction}-btn`,
+          id: tmpl.id,
+          iconClass: `w-icon-arrow-${direction}`,
+          title: label,
+        });
+        setBtnDisabled(button, direction === 'up' ? index === 0 : index === templates.length - 1);
+        button.setAttribute('aria-label', `${label}: ${tmpl.name}`);
+        button.firstElementChild.setAttribute('aria-hidden', 'true');
+        return button;
       });
       const editBtn = createIconButton({
         className: 'edit-btn',
@@ -1385,10 +1409,11 @@
         iconClass: 'w-icon-trash',
       });
 
-      actions.appendChild(favBtn);
+      reorderActions.append(...moveButtons);
       actions.appendChild(editBtn);
       actions.appendChild(delBtn);
 
+      layout.appendChild(reorderActions);
       layout.appendChild(info);
       layout.appendChild(actions);
       card.appendChild(layout);
@@ -1398,16 +1423,26 @@
 
     // --- Actions ---
     list.onclick = (e) => {
-      const favBtn = e.target.closest('.fav-btn');
-      if (favBtn) {
-        const targetId = favBtn.dataset.id;
+      const moveBtn = e.target.closest('.move-up-btn, .move-down-btn');
+      if (moveBtn) {
+        if (moveBtn.hasAttribute('disabled')) return;
         const arr = getTemplates();
-        const target = arr.find((item) => item.id === targetId);
-
-        if (target) {
-          target.isFavorite = !target.isFavorite;
+        const index = arr.findIndex((item) => item.id === moveBtn.dataset.id);
+        const direction = moveBtn.classList.contains('move-up-btn') ? -1 : 1;
+        const nextIndex = index + direction;
+        if (index >= 0 && nextIndex >= 0 && nextIndex < arr.length) {
+          [arr[index], arr[nextIndex]] = [arr[nextIndex], arr[index]];
           saveTemplates(arr);
-          renderSidebarList(tabPane);
+          // Keep the same nodes so reordering preserves the panel's scroll position.
+          const row = moveBtn.closest('li');
+          const sibling = direction === -1 ? row.previousElementSibling : row.nextElementSibling;
+          if (direction === -1) list.insertBefore(row, sibling);
+          else list.insertBefore(sibling, row);
+          // Refresh boundary buttons without interpolating user IDs into selectors.
+          [...list.children].forEach((item, position) => {
+            setBtnDisabled(item.querySelector('.move-up-btn'), position === 0);
+            setBtnDisabled(item.querySelector('.move-down-btn'), position === arr.length - 1);
+          });
         }
 
         return;
@@ -1438,13 +1473,13 @@
             nameInput.dispatchEvent(new Event('input', { bubbles: true }));
             contentTextarea.dispatchEvent(new Event('input', { bubbles: true }));
             requestAnimationFrame(() => {
-              const container = document.getElementById('urrm-container');
-              if (container) {
-                container.parentElement.parentElement.parentElement.scrollTo({
-                  top: 0,
-                  behavior: 'smooth',
-                });
-              }
+              nameInput.closest('.tmpl-section')?.scrollIntoView({
+                block: 'start',
+                inline: 'nearest',
+                behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                  ? 'instant'
+                  : 'smooth',
+              });
             });
           }
         }
@@ -1484,7 +1519,6 @@
       tagDisplayDiv.style.cssText = 'font-size: 12px; margin-bottom: 6px;';
 
       const code = document.createElement('code');
-      code.style.cssText = 'background-color: var(--background_variant);';
       code.style.cursor = 'pointer';
       code.style.userSelect = 'none';
       code.setAttribute('title', t('tagCopiedHint'));
@@ -1699,7 +1733,6 @@
         name,
         content,
         language: selectedLanguage,
-        isFavorite: false,
         createdDate: dateNow,
         updatedDate: dateNow,
       });
@@ -2286,7 +2319,7 @@
       createElement('ul', {
         id: 'tmpl-list',
         style:
-          'list-style: none; padding: 0; margin-bottom: 0; display: flex; flex-direction: column; gap: 8px;',
+          'list-style: none; padding: 0; margin-bottom: 0; display: flex; flex-direction: column; gap: 8px; max-height: 400px; overflow-y: auto;',
       }),
     );
 
