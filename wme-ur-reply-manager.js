@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name            WME UR Reply Manager
 // @name:vi         Trình quản lý phản hồi WME UR
-// @version         1.5.0
+// @version         1.5.1
 // @description     Manage and quickly insert UR reply templates in WME
 // @description:vi  Quản lý và chèn nhanh các mẫu trả lời UR trong WME
 // @author          vdt2210
@@ -1304,11 +1304,13 @@
     const panel = document.querySelector('wz-card.problem-edit');
     if (!panel) return;
 
-    const forms = panel.querySelectorAll('form.new-comment-form');
+    const forms = panel.querySelectorAll('form.new-comment-form, form[class*="newCommentForm--"]');
     forms.forEach((form) => {
       if (form.querySelector('.btn-quick-reply')) return;
 
-      const wzTA = form.querySelector('wz-textarea.new-comment-text');
+      const wzTA = form.querySelector(
+        'wz-textarea.new-comment-text, wz-textarea[class*="newCommentText--"]',
+      );
       if (!wzTA) return;
 
       const btn = document.createElement('wz-button');
